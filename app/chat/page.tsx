@@ -5,11 +5,13 @@ import FBMBackground from "../components/FBMBackground";
 import { useChatStorage } from "../hooks/useChatStorage";
 import { PanelLeftClose, PanelLeftOpen, ArrowUp } from "lucide-react";
 
-// --- 🧩 Markdown / Code Highlighting ---
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import "katex/dist/katex.min.css";
 
 type Role = "user" | "assistant";
 type Mode = "normal" | "unhinged" | "horny";
@@ -50,9 +52,7 @@ export default function ChatPage() {
   };
 
   useEffect(() => {
-    if (activeSession) {
-      setLocalMessages(activeSession.messages || []);
-    }
+    if (activeSession) setLocalMessages(activeSession.messages || []);
   }, [activeSession]);
 
   useEffect(() => {
@@ -137,9 +137,8 @@ export default function ChatPage() {
       setLocalMessages(finalMessages);
       if (activeSession?.id) updateSession(activeSession.id, finalMessages);
 
-      if (activeSession.title === "New Chat" && reply.trim()) {
+      if (activeSession.title === "New Chat" && reply.trim())
         updateTitle(activeSession.id, reply);
-      }
     } catch (err) {
       console.error("Streaming error:", err);
     }
@@ -155,8 +154,8 @@ export default function ChatPage() {
       {/* Sidebar */}
       <aside
         className={`z-30 h-full transition-all duration-300 ease-in-out bg-[#0b0b0c]/80 
-              border-r border-gray-800 backdrop-blur-lg flex flex-col rounded-2xl overflow-hidden
-              ${sidebarOpen ? "w-64 opacity-100" : "w-0 opacity-0 pointer-events-none"}`}
+          border-r border-gray-800 backdrop-blur-lg flex flex-col rounded-2xl overflow-hidden
+          ${sidebarOpen ? "w-64 opacity-100" : "w-0 opacity-0 pointer-events-none"}`}
       >
         <div className="flex items-center justify-between p-4 border-b border-gray-800">
           <h2 className="text-lg font-bold text-blue-400">Chats</h2>
@@ -215,7 +214,7 @@ export default function ChatPage() {
               )}
             </button>
             <h1 className="text-2xl font-bold text-blue-400 truncate max-w-[60vw] sm:max-w-[40vw] md:max-w-none">
-              {"AI Chatbot"}
+              AI Chatbot
             </h1>
           </div>
 
@@ -249,7 +248,7 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* Messages (ChatGPT-style Markdown + code) */}
+        {/* Messages */}
         <div
           className="flex-1 min-h-0 p-4 space-y-4 bg-[#121212]/70 rounded-2xl border border-gray-700 backdrop-blur-md shadow-lg overflow-y-auto"
           style={{
@@ -265,49 +264,71 @@ export default function ChatPage() {
               }`}
             >
               <div
-                className={`rounded-4xl px-4 py-2 max-w-[80%] leading-relaxed ${
+                className={`rounded-4xl px-4 py-2 max-w-[80%] whitespace-pre-wrap leading-relaxed ${
                   msg.role === "user"
-                    ? "bg-blue-600 text-white shadow-blue-900/40 shadow-md whitespace-pre-wrap"
-                    : "bg-gray-800/80 text-gray-100 shadow-black/30 shadow-sm prose prose-invert max-w-none"
+                    ? "bg-blue-600 text-white shadow-blue-900/40 shadow-md"
+                    : "bg-gray-800/80 text-gray-100 shadow-black/30 shadow-sm"
                 }`}
               >
                 {msg.role === "assistant" ? (
                   <ReactMarkdown
-  remarkPlugins={[remarkGfm]}
+  remarkPlugins={[remarkGfm, remarkMath]}
+  rehypePlugins={[rehypeKatex]}
   components={{
+    // Prevent div/pre nesting inside <p>
+    p({ children }) {
+      return <div className="mb-2">{children}</div>;
+    },
+
     code({
-      node,
       inline,
       className,
       children,
       ...props
     }: {
-      node?: any;
       inline?: boolean;
       className?: string;
       children?: React.ReactNode;
+      [key: string]: any;
     }) {
       const match = /language-(\w+)/.exec(className || "");
-      return !inline && match ? (
-        <SyntaxHighlighter
-          {...props}
-          style={oneDark}
-          language={match[1]}
-          PreTag="div"
-          customStyle={{
-            margin: 0,
-            borderRadius: "0.75rem",
-            background: "transparent",
-          }}
-          codeTagProps={{
-            style: { fontSize: "0.9rem", lineHeight: 1.5 },
-          }}
-        >
-          {String(children).replace(/\n$/, "")}
-        </SyntaxHighlighter>
-      ) : (
+      const codeString = String(children).replace(/\n$/, "");
+
+      if (!inline) {
+        return (
+          <div className="my-3 bg-[#0f0f13] border border-gray-700 rounded-xl overflow-hidden relative">
+            <div className="flex justify-between items-center px-3 py-2 bg-[#1a1a1a]/80 border-b border-gray-700 text-xs text-gray-400 font-mono">
+              <span>{match ? match[1] : "text"}</span>
+              <button
+                onClick={() => navigator.clipboard.writeText(codeString)}
+                className="hover:text-blue-400 transition-colors"
+              >
+                Copy
+              </button>
+            </div>
+            <SyntaxHighlighter
+              {...props}
+              style={oneDark}
+              language={match?.[1] || "text"}
+              PreTag="div"
+              customStyle={{
+                margin: 0,
+                borderRadius: 0,
+                background: "transparent",
+                fontSize: "0.85rem",
+                lineHeight: 1.4,
+                padding: "1rem",
+              }}
+            >
+              {codeString}
+            </SyntaxHighlighter>
+          </div>
+        );
+      }
+
+      return (
         <code
-          className="px-1.5 py-0.5 rounded-md bg-gray-900/70 border border-gray-700 text-blue-300"
+          className="bg-gray-800/70 px-1.5 py-0.5 rounded text-blue-300 font-mono text-sm"
           {...props}
         >
           {children}
@@ -351,7 +372,7 @@ export default function ChatPage() {
                   handleSend();
                 }
               }}
-            ></textarea>
+            />
             <button
               onClick={handleSend}
               disabled={loading}
@@ -362,33 +383,6 @@ export default function ChatPage() {
           </div>
         )}
       </div>
-
-      {/* Styles */}
-      <style jsx>{`
-        @keyframes blink {
-          50% {
-            border-color: transparent;
-          }
-        }
-        .typing-cursor {
-          border-right: 2px solid #3b82f6;
-          animation: blink 1s step-end infinite;
-        }
-
-        ::-webkit-scrollbar {
-          width: 4px;
-        }
-        ::-webkit-scrollbar-thumb {
-          background-color: #000000ff;
-          border-radius: 6px;
-        }
-        ::-webkit-scrollbar-thumb:hover {
-          background-color: #000000ff;
-        }
-        ::-webkit-scrollbar-track {
-          background: #1a1a1a;
-        }
-      `}</style>
     </main>
   );
 }
