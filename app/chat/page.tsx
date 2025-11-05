@@ -5,6 +5,12 @@ import FBMBackground from "../components/FBMBackground";
 import { useChatStorage } from "../hooks/useChatStorage";
 import { PanelLeftClose, PanelLeftOpen, ArrowUp } from "lucide-react";
 
+// --- 🧩 Markdown / Code Highlighting ---
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { oneDark } from "react-syntax-highlighter/dist/cjs/styles/prism";
+
 type Role = "user" | "assistant";
 type Mode = "normal" | "unhinged" | "horny";
 
@@ -209,7 +215,7 @@ export default function ChatPage() {
               )}
             </button>
             <h1 className="text-2xl font-bold text-blue-400 truncate max-w-[60vw] sm:max-w-[40vw] md:max-w-none">
-              {/*"Gooner.AI"*/"AI Chatbot"}
+              {"AI Chatbot"}
             </h1>
           </div>
 
@@ -243,7 +249,7 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* Messages (with scrollbar) */}
+        {/* Messages (ChatGPT-style Markdown + code) */}
         <div
           className="flex-1 min-h-0 p-4 space-y-4 bg-[#121212]/70 rounded-2xl border border-gray-700 backdrop-blur-md shadow-lg overflow-y-auto"
           style={{
@@ -259,13 +265,63 @@ export default function ChatPage() {
               }`}
             >
               <div
-                className={`rounded-4xl px-4 py-2 max-w-[80%] whitespace-pre-wrap leading-relaxed ${
+                className={`rounded-4xl px-4 py-2 max-w-[80%] leading-relaxed ${
                   msg.role === "user"
-                    ? "bg-blue-600 text-white shadow-blue-900/40 shadow-md"
-                    : "bg-gray-800/80 text-gray-100 shadow-black/30 shadow-sm"
+                    ? "bg-blue-600 text-white shadow-blue-900/40 shadow-md whitespace-pre-wrap"
+                    : "bg-gray-800/80 text-gray-100 shadow-black/30 shadow-sm prose prose-invert max-w-none"
                 }`}
               >
-                {msg.content}
+                {msg.role === "assistant" ? (
+                  <ReactMarkdown
+  remarkPlugins={[remarkGfm]}
+  components={{
+    code({
+      node,
+      inline,
+      className,
+      children,
+      ...props
+    }: {
+      node?: any;
+      inline?: boolean;
+      className?: string;
+      children?: React.ReactNode;
+    }) {
+      const match = /language-(\w+)/.exec(className || "");
+      return !inline && match ? (
+        <SyntaxHighlighter
+          {...props}
+          style={oneDark}
+          language={match[1]}
+          PreTag="div"
+          customStyle={{
+            margin: 0,
+            borderRadius: "0.75rem",
+            background: "transparent",
+          }}
+          codeTagProps={{
+            style: { fontSize: "0.9rem", lineHeight: 1.5 },
+          }}
+        >
+          {String(children).replace(/\n$/, "")}
+        </SyntaxHighlighter>
+      ) : (
+        <code
+          className="px-1.5 py-0.5 rounded-md bg-gray-900/70 border border-gray-700 text-blue-300"
+          {...props}
+        >
+          {children}
+        </code>
+      );
+    },
+  }}
+>
+  {msg.content}
+</ReactMarkdown>
+
+                ) : (
+                  msg.content
+                )}
               </div>
             </div>
           ))}
@@ -307,7 +363,7 @@ export default function ChatPage() {
         )}
       </div>
 
-      {/* Styling */}
+      {/* Styles */}
       <style jsx>{`
         @keyframes blink {
           50% {
@@ -319,22 +375,18 @@ export default function ChatPage() {
           animation: blink 1s step-end infinite;
         }
 
-        /* 🌐 Custom scrollbar */
         ::-webkit-scrollbar {
           width: 4px;
         }
         ::-webkit-scrollbar-thumb {
           background-color: #000000ff;
           border-radius: 6px;
-          transition: background 0.3s;
         }
         ::-webkit-scrollbar-thumb:hover {
           background-color: #000000ff;
-          border-radius: 6px;
         }
         ::-webkit-scrollbar-track {
           background: #1a1a1a;
-          border-radius: 6px;
         }
       `}</style>
     </main>
