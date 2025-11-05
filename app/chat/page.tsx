@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import FBMBackground from "../components/FBMBackground";
 import { useChatStorage } from "../hooks/useChatStorage";
-import { PanelLeftClose, PanelLeftOpen, ArrowUp } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, ArrowUp, Square } from "lucide-react";
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -34,8 +34,10 @@ export default function ChatPage() {
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const [controller, setController] = useState<AbortController | null>(null);
   const [mode, setMode] = useState<Mode>("normal");
-  const [webSearch, setWebSearch] = useState(false); // 🟢 Web search toggle
+  const [webSearch, setWebSearch] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [localMessages, setLocalMessages] = useState<Message[]>([]);
@@ -63,6 +65,15 @@ export default function ChatPage() {
   const scrollToBottom = () =>
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
 
+  const handleStop = () => {
+    if (controller) {
+      controller.abort();
+      setStopped(true);
+      setLoading(false);
+      console.log("⏹ Generation stopped manually");
+    }
+  };
+
   const handleSend = async () => {
     if (!input.trim() || loading || !activeSession) return;
 
@@ -72,10 +83,13 @@ export default function ChatPage() {
     setInput("");
     if (textareaRef.current) adjustTextareaHeight(textareaRef.current);
     setLoading(true);
+    setStopped(false);
+
+    const abortController = new AbortController();
+    setController(abortController);
 
     if (activeSession.title === "New Chat") updateTitle(activeSession.id, input);
 
-    // 🟦 Add placeholder message if web search is enabled
     let withAssistant: Message[] = [];
     if (webSearch) {
       withAssistant = [
@@ -87,35 +101,34 @@ export default function ChatPage() {
     }
     setLocalMessages(withAssistant);
 
-    // 🧠 Send webSearch toggle along with mode
-    const response = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: baseMessages, mode, webSearch }),
-    });
-
-    if (!response.body) {
-      setLoading(false);
-      return;
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let reply = "";
-
-    const CHUNK_DELAY = 8;
-    const BATCH_SIZE = 2;
-
-    const pushUpdate = (text: string) => {
-      setLocalMessages([
-        ...baseMessages,
-        { role: "assistant", content: text },
-      ]);
-      scrollToBottom();
-    };
-
     try {
-      // ⏳ Replace "Searching..." once streaming starts
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: baseMessages, mode, webSearch }),
+        signal: abortController.signal,
+      });
+
+      if (!response.body) {
+        setLoading(false);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let reply = "";
+
+      const CHUNK_DELAY = 8;
+      const BATCH_SIZE = 2;
+
+      const pushUpdate = (text: string) => {
+        setLocalMessages([
+          ...baseMessages,
+          { role: "assistant", content: text },
+        ]);
+        scrollToBottom();
+      };
+
       if (webSearch) {
         setLocalMessages([
           ...baseMessages,
@@ -125,13 +138,11 @@ export default function ChatPage() {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-
+        if (done || stopped) break;
         const chunk = decoder.decode(value);
         const lines = chunk
           .split("\n")
           .filter((l) => l.trim().startsWith("data: "));
-
         for (const line of lines) {
           const json = line.replace(/^data:\s*/, "");
           if (json === "[DONE]") break;
@@ -145,9 +156,7 @@ export default function ChatPage() {
                 await new Promise((r) => setTimeout(r, CHUNK_DELAY));
               }
             }
-          } catch {
-            // ignore malformed chunk
-          }
+          } catch {}
         }
       }
 
@@ -157,14 +166,19 @@ export default function ChatPage() {
       ];
       setLocalMessages(finalMessages);
       if (activeSession?.id) updateSession(activeSession.id, finalMessages);
-
       if (activeSession.title === "New Chat" && reply.trim())
         updateTitle(activeSession.id, reply);
-    } catch (err) {
-      console.error("Streaming error:", err);
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        console.log("⏹ Request aborted");
+      } else {
+        console.error("Streaming error:", err);
+      }
     }
 
     setLoading(false);
+    setStopped(false);
+    setController(null);
     scrollToBottom();
   };
 
@@ -239,38 +253,35 @@ export default function ChatPage() {
             </h1>
           </div>
 
-          {/* Mode */}
-          <div className="flex items-center gap-4">
-            {/* Mode Dropdown */}
-            <div className="relative">
-              <div
-                className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-xs flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
-                onClick={() => setDropdownOpen((prev) => !prev)}
-              >
-                <span className="capitalize">{mode}</span>
-                <span className="text-gray-400">▾</span>
-              </div>
-              {dropdownOpen && (
-                <div className="absolute top-10 right-0 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-90 z-[999]">
-                  {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
-                    <div
-                      key={m}
-                      className={`px-3 py-2 text-xs cursor-pointer capitalize hover:bg-gray-700 ${
-                        mode === m
-                          ? "bg-gray-700 text-blue-400"
-                          : "text-gray-300"
-                      }`}
-                      onClick={() => {
-                        setMode(m);
-                        setDropdownOpen(false);
-                      }}
-                    >
-                      {m}
-                    </div>
-                  ))}
-                </div>
-              )}
+          {/* Mode Dropdown */}
+          <div className="relative">
+            <div
+              className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-xs flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
+              onClick={() => setDropdownOpen((prev) => !prev)}
+            >
+              <span className="capitalize">{mode}</span>
+              <span className="text-gray-400">▾</span>
             </div>
+            {dropdownOpen && (
+              <div className="absolute top-10 right-0 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-90 z-[999]">
+                {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
+                  <div
+                    key={m}
+                    className={`px-3 py-2 text-xs cursor-pointer capitalize hover:bg-gray-700 ${
+                      mode === m
+                        ? "bg-gray-700 text-blue-400"
+                        : "text-gray-300"
+                    }`}
+                    onClick={() => {
+                      setMode(m);
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    {m}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -395,6 +406,7 @@ export default function ChatPage() {
                 />
               </button>
             </div>
+
             <textarea
               ref={textareaRef}
               rows={1}
@@ -416,13 +428,24 @@ export default function ChatPage() {
                 }
               }}
             />
-            <button
-              onClick={handleSend}
-              disabled={loading}
-              className="flex items-center justify-center w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-md shadow-blue-900/40"
-            >
-              <ArrowUp className="w-5 h-5 text-white" />
-            </button>
+
+            {/* ✅ Send / Stop button */}
+            {loading ? (
+              <button
+                onClick={handleStop}
+                className="flex items-center justify-center w-12 h-12 rounded-full bg-red-600 hover:bg-red-700 transition-colors shadow-md shadow-red-900/40"
+              >
+                <Square className="w-5 h-5 text-white" />
+              </button>
+            ) : (
+              <button
+                onClick={handleSend}
+                disabled={loading}
+                className="flex items-center justify-center w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-md shadow-blue-900/40"
+              >
+                <ArrowUp className="w-5 h-5 text-white" />
+              </button>
+            )}
           </div>
         )}
       </div>
