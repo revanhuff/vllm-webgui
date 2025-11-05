@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import FBMBackground from "../components/FBMBackground";
-
+import { useChatStorage } from "../hooks/useChatStorage";
+import { PanelLeftClose, PanelLeftOpen, ArrowUp } from "lucide-react";
 
 type Role = "user" | "assistant";
 type Mode = "normal" | "unhinged" | "horny";
@@ -13,30 +14,70 @@ interface Message {
 }
 
 export default function ChatPage() {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const {
+    sessions,
+    activeSession,
+    createSession,
+    deleteSession,
+    setActiveId,
+    updateSession,
+    updateTitle,
+  } = useChatStorage();
+
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("normal");
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [localMessages, setLocalMessages] = useState<Message[]>([]);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const MAX_TEXTAREA_HEIGHT = 192;
+
+  const adjustTextareaHeight = (element: HTMLTextAreaElement) => {
+    element.style.height = "auto";
+    const newHeight = Math.min(MAX_TEXTAREA_HEIGHT, element.scrollHeight);
+    element.style.height = `${newHeight}px`;
+    element.style.overflowY =
+      element.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
+  };
+
+  useEffect(() => {
+    if (activeSession) {
+      setLocalMessages(activeSession.messages || []);
+    }
+  }, [activeSession]);
+
+  useEffect(() => {
+    if (textareaRef.current) adjustTextareaHeight(textareaRef.current);
+  }, [input, activeSession]);
 
   const scrollToBottom = () =>
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
 
   const handleSend = async () => {
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || !activeSession) return;
 
-    const newMessages: Message[] = [...messages, { role: "user", content: input }];
-    setMessages(newMessages);
+    const userMessage: Message = { role: "user", content: input };
+    const baseMessages = [...localMessages, userMessage];
+    setLocalMessages(baseMessages);
     setInput("");
+    if (textareaRef.current) adjustTextareaHeight(textareaRef.current);
     setLoading(true);
-    setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
-    await new Promise((r) => setTimeout(r, 200));
+
+    if (activeSession.title === "New Chat") updateTitle(activeSession.id, input);
+
+    const withAssistant: Message[] = [
+      ...baseMessages,
+      { role: "assistant", content: "" },
+    ];
+    setLocalMessages(withAssistant);
 
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: newMessages, mode }),
+      body: JSON.stringify({ messages: baseMessages, mode }),
     });
 
     if (!response.body) {
@@ -46,43 +87,55 @@ export default function ChatPage() {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-
     let reply = "";
-    const CHUNK_DELAY = 8; // faster + smoother typing
-    const BATCH_SIZE = 2;  // smaller chunks per frame = smoother effect
+
+    const CHUNK_DELAY = 8;
+    const BATCH_SIZE = 2;
 
     const pushUpdate = (text: string) => {
-      setMessages((prev) => {
-        const updated = [...prev];
-        updated[updated.length - 1] = { role: "assistant", content: text };
-        return updated;
-      });
+      setLocalMessages([...baseMessages, { role: "assistant", content: text }]);
       scrollToBottom();
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
 
-      const chunk = decoder.decode(value);
-      const lines = chunk.split("\n").filter((l) => l.trim().startsWith("data: "));
-      for (const line of lines) {
-        const json = line.replace(/^data:\s*/, "");
-        if (json === "[DONE]") break;
-        try {
-          const parsed = JSON.parse(json);
-          const token = parsed.choices?.[0]?.delta?.content || "";
-          if (token) {
-            for (let i = 0; i < token.length; i += BATCH_SIZE) {
-              reply += token.slice(i, i + BATCH_SIZE);
-              pushUpdate(reply);
-              await new Promise((r) => setTimeout(r, CHUNK_DELAY));
+        const chunk = decoder.decode(value);
+        const lines = chunk.split("\n").filter((l) => l.trim().startsWith("data: "));
+
+        for (const line of lines) {
+          const json = line.replace(/^data:\s*/, "");
+          if (json === "[DONE]") break;
+          try {
+            const parsed = JSON.parse(json);
+            const token = parsed.choices?.[0]?.delta?.content || "";
+            if (token) {
+              for (let i = 0; i < token.length; i += BATCH_SIZE) {
+                reply += token.slice(i, i + BATCH_SIZE);
+                pushUpdate(reply);
+                await new Promise((r) => setTimeout(r, CHUNK_DELAY));
+              }
             }
+          } catch {
+            // ignore malformed chunk
           }
-        } catch {
-          // ignore partial chunks
         }
       }
+
+      const finalMessages: Message[] = [
+        ...baseMessages,
+        { role: "assistant", content: reply },
+      ];
+      setLocalMessages(finalMessages);
+      if (activeSession?.id) updateSession(activeSession.id, finalMessages);
+
+      if (activeSession.title === "New Chat" && reply.trim()) {
+        updateTitle(activeSession.id, reply);
+      }
+    } catch (err) {
+      console.error("Streaming error:", err);
     }
 
     setLoading(false);
@@ -90,67 +143,129 @@ export default function ChatPage() {
   };
 
   return (
-    <main className="relative min-h-screen flex flex-col items-center justify-center p-6 text-gray-200 overflow-hidden">
-      {/* 🌌 Animated Shader Background */}
+    <main className="relative flex text-gray-200 overflow-hidden h-screen min-h-0">
       <FBMBackground />
 
-      {/* Dropdown toggle (normal / unhinged) */}
-      <div className="absolute top-4 left-4 z-20">
-        <div
-          className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-sm flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
-          onClick={() => setDropdownOpen((prev) => !prev)}
-        >
-          <span className="capitalize">{mode}</span>
-          <span className="text-gray-400">▾</span>
+      {/* Sidebar */}
+      <aside
+        className={`z-30 h-full transition-all duration-300 ease-in-out bg-[#0b0b0c]/80 
+              border-r border-gray-800 backdrop-blur-lg flex flex-col rounded-2xl overflow-hidden
+              ${sidebarOpen ? "w-64 opacity-100" : "w-0 opacity-0 pointer-events-none"}`}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-gray-800">
+          <h2 className="text-lg font-bold text-blue-400">Chats</h2>
+          <button
+            onClick={createSession}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded-md text-sm"
+          >
+            + New
+          </button>
         </div>
-        {dropdownOpen && (
-          <div className="absolute mt-1 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-80">
-            {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
-              <div
-                key={m}
-                className={`px-3 py-2 text-sm cursor-pointer capitalize hover:bg-gray-700 ${
-                  mode === m ? "bg-gray-700 text-blue-400" : "text-gray-300"
-                }`}
-                onClick={() => {
-                  setMode(m);
-                  setDropdownOpen(false);
-                }}
-              >
-                {m}
+
+        <div className="flex-1 overflow-y-auto space-y-2 p-2">
+          {sessions.map((s) => (
+            <div
+              key={s.id}
+              className={`p-3 cursor-pointer text-xs border-gray-800 hover:bg-gray-800/60 transition-colors ${
+                s.id === activeSession?.id
+                  ? "bg-gray-800/90 text-blue-300 border-gray-700 rounded-4xl overflow-hidden"
+                  : "text-gray-300"
+              }`}
+              onClick={() => {
+                setActiveId(s.id);
+                if (window.innerWidth < 768) setSidebarOpen(false);
+              }}
+            >
+              <div className="flex justify-between items-center">
+                <span className="truncate max-w-[80%]">{s.title}</span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteSession(s.id);
+                  }}
+                  className="text-gray-500 hover:text-red-400 ml-2"
+                >
+                  ✕
+                </button>
               </div>
-            ))}
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      {/* Chat Area */}
+      <div className="flex-1 flex flex-col min-h-0 p-6 z-10 md:ml-0">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="bg-gray-800/80 hover:bg-gray-700 border border-gray-700 rounded-md p-2"
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose className="w-5 h-5 text-gray-300" />
+              ) : (
+                <PanelLeftOpen className="w-5 h-5 text-gray-300" />
+              )}
+            </button>
+            <h1 className="text-2xl font-bold text-blue-400 truncate max-w-[60vw] sm:max-w-[40vw] md:max-w-none">
+              {/*"Gooner.AI"*/"AI Chatbot"}
+            </h1>
           </div>
-        )}
-      </div>
 
-      <h1 className="text-2xl font-bold mb-4 text-blue-400 mt-6 drop-shadow-lg z-10">
-        Gooner.AI
-      </h1>
+          {/* Mode Dropdown */}
+          <div className="relative">
+            <div
+              className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-xs flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
+              onClick={() => setDropdownOpen((prev) => !prev)}
+            >
+              <span className="capitalize">{mode}</span>
+              <span className="text-gray-400">▾</span>
+            </div>
+            {dropdownOpen && (
+              <div className="absolute top-10 right-0 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-90 z-[999]">
+                {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
+                  <div
+                    key={m}
+                    className={`px-3 py-2 text-xs cursor-pointer capitalize hover:bg-gray-700 ${
+                      mode === m ? "bg-gray-700 text-blue-400" : "text-gray-300"
+                    }`}
+                    onClick={() => {
+                      setMode(m);
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    {m}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
-      {/* Chat Window */}
-      <div className="w-full max-w-3xl bg-[#121212]/80 border border-gray-700 rounded-2xl flex flex-col overflow-hidden shadow-lg backdrop-blur-lg z-10">
-        {/* Messages */}
-        <div className="flex-1 p-4 overflow-y-auto space-y-4">
-          {messages.map((msg, i) => (
-            <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+        {/* Messages (with scrollbar) */}
+        <div
+          className="flex-1 min-h-0 p-4 space-y-4 bg-[#121212]/70 rounded-2xl border border-gray-700 backdrop-blur-md shadow-lg overflow-y-auto"
+          style={{
+            scrollbarWidth: "thin",
+            scrollbarColor: "#3b82f6 #1a1a1a",
+          }}
+        >
+          {localMessages.map((msg, i) => (
+            <div
+              key={i}
+              className={`flex ${
+                msg.role === "user" ? "justify-end" : "justify-start"
+              }`}
+            >
               <div
-                className={`rounded-xl px-4 py-2 max-w-[80%] whitespace-pre-wrap leading-relaxed ${
+                className={`rounded-4xl px-4 py-2 max-w-[80%] whitespace-pre-wrap leading-relaxed ${
                   msg.role === "user"
                     ? "bg-blue-600 text-white shadow-blue-900/40 shadow-md"
                     : "bg-gray-800/80 text-gray-100 shadow-black/30 shadow-sm"
                 }`}
               >
-                <span
-                  className={
-                    msg.role === "assistant" &&
-                    i === messages.length - 1 &&
-                    loading
-                      ? "typing-cursor"
-                      : ""
-                  }
-                >
-                  {msg.content}
-                </span>
+                {msg.content}
               </div>
             </div>
           ))}
@@ -158,24 +273,41 @@ export default function ChatPage() {
         </div>
 
         {/* Input */}
-        <div className="border-t border-gray-700 p-4 bg-[#101010]/80 flex items-center gap-2 backdrop-blur-lg">
-          <input
-            className="flex-1 p-3 bg-gray-900/90 text-gray-100 rounded-xl border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder={`Type a message... (${mode} mode)`}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-          />
-          <button
-            onClick={handleSend}
-            disabled={loading}
-            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl font-medium transition-colors"
-          >
-            Send
-          </button>
-        </div>
+        {activeSession && (
+          <div className="mt-4 px-4 pt-3 pb-4 bg-transparent flex items-end gap-2 rounded-4xl">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="flex-1 px-4 py-2.5 bg-gray-900/90 text-gray-100 rounded-4xl border border-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none leading-6"
+              placeholder={`Type a message... (${mode} mode)`}
+              value={input}
+              style={{
+                minHeight: "2.75rem",
+                maxHeight: `${MAX_TEXTAREA_HEIGHT}px`,
+              }}
+              onChange={(e) => {
+                setInput(e.target.value);
+                adjustTextareaHeight(e.target);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+            ></textarea>
+            <button
+              onClick={handleSend}
+              disabled={loading}
+              className="flex items-center justify-center w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-md shadow-blue-900/40"
+            >
+              <ArrowUp className="w-5 h-5 text-white" />
+            </button>
+          </div>
+        )}
       </div>
 
+      {/* Styling */}
       <style jsx>{`
         @keyframes blink {
           50% {
@@ -185,6 +317,24 @@ export default function ChatPage() {
         .typing-cursor {
           border-right: 2px solid #3b82f6;
           animation: blink 1s step-end infinite;
+        }
+
+        /* 🌐 Custom scrollbar */
+        ::-webkit-scrollbar {
+          width: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+          background-color: #000000ff;
+          border-radius: 6px;
+          transition: background 0.3s;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+          background-color: #000000ff;
+          border-radius: 6px;
+        }
+        ::-webkit-scrollbar-track {
+          background: #1a1a1a;
+          border-radius: 6px;
         }
       `}</style>
     </main>
