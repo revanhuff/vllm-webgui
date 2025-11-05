@@ -35,6 +35,7 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("normal");
+  const [webSearch, setWebSearch] = useState(false); // 🟢 Web search toggle
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [localMessages, setLocalMessages] = useState<Message[]>([]);
@@ -74,16 +75,23 @@ export default function ChatPage() {
 
     if (activeSession.title === "New Chat") updateTitle(activeSession.id, input);
 
-    const withAssistant: Message[] = [
-      ...baseMessages,
-      { role: "assistant", content: "" },
-    ];
+    // 🟦 Add placeholder message if web search is enabled
+    let withAssistant: Message[] = [];
+    if (webSearch) {
+      withAssistant = [
+        ...baseMessages,
+        { role: "assistant", content: "🔎 Searching the web..." },
+      ];
+    } else {
+      withAssistant = [...baseMessages, { role: "assistant", content: "" }];
+    }
     setLocalMessages(withAssistant);
 
+    // 🧠 Send webSearch toggle along with mode
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: baseMessages, mode }),
+      body: JSON.stringify({ messages: baseMessages, mode, webSearch }),
     });
 
     if (!response.body) {
@@ -99,17 +107,30 @@ export default function ChatPage() {
     const BATCH_SIZE = 2;
 
     const pushUpdate = (text: string) => {
-      setLocalMessages([...baseMessages, { role: "assistant", content: text }]);
+      setLocalMessages([
+        ...baseMessages,
+        { role: "assistant", content: text },
+      ]);
       scrollToBottom();
     };
 
     try {
+      // ⏳ Replace "Searching..." once streaming starts
+      if (webSearch) {
+        setLocalMessages([
+          ...baseMessages,
+          { role: "assistant", content: "🌐 Using search results..." },
+        ]);
+      }
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
         const chunk = decoder.decode(value);
-        const lines = chunk.split("\n").filter((l) => l.trim().startsWith("data: "));
+        const lines = chunk
+          .split("\n")
+          .filter((l) => l.trim().startsWith("data: "));
 
         for (const line of lines) {
           const json = line.replace(/^data:\s*/, "");
@@ -214,37 +235,42 @@ export default function ChatPage() {
               )}
             </button>
             <h1 className="text-2xl font-bold text-blue-400 truncate max-w-[60vw] sm:max-w-[40vw] md:max-w-none">
-              AI Chatbot
+              Gooner.AI
             </h1>
           </div>
 
-          {/* Mode Dropdown */}
-          <div className="relative">
-            <div
-              className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-xs flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
-              onClick={() => setDropdownOpen((prev) => !prev)}
-            >
-              <span className="capitalize">{mode}</span>
-              <span className="text-gray-400">▾</span>
-            </div>
-            {dropdownOpen && (
-              <div className="absolute top-10 right-0 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-90 z-[999]">
-                {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
-                  <div
-                    key={m}
-                    className={`px-3 py-2 text-xs cursor-pointer capitalize hover:bg-gray-700 ${
-                      mode === m ? "bg-gray-700 text-blue-400" : "text-gray-300"
-                    }`}
-                    onClick={() => {
-                      setMode(m);
-                      setDropdownOpen(false);
-                    }}
-                  >
-                    {m}
-                  </div>
-                ))}
+          {/* Mode */}
+          <div className="flex items-center gap-4">
+            {/* Mode Dropdown */}
+            <div className="relative">
+              <div
+                className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 cursor-pointer text-xs flex items-center justify-between w-36 backdrop-blur-md bg-opacity-60"
+                onClick={() => setDropdownOpen((prev) => !prev)}
+              >
+                <span className="capitalize">{mode}</span>
+                <span className="text-gray-400">▾</span>
               </div>
-            )}
+              {dropdownOpen && (
+                <div className="absolute top-10 right-0 w-36 bg-gray-900 border border-gray-700 rounded-lg shadow-lg backdrop-blur-md bg-opacity-90 z-[999]">
+                  {(["normal", "unhinged", "horny"] as Mode[]).map((m) => (
+                    <div
+                      key={m}
+                      className={`px-3 py-2 text-xs cursor-pointer capitalize hover:bg-gray-700 ${
+                        mode === m
+                          ? "bg-gray-700 text-blue-400"
+                          : "text-gray-300"
+                      }`}
+                      onClick={() => {
+                        setMode(m);
+                        setDropdownOpen(false);
+                      }}
+                    >
+                      {m}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -272,74 +298,71 @@ export default function ChatPage() {
               >
                 {msg.role === "assistant" ? (
                   <ReactMarkdown
-  remarkPlugins={[remarkGfm, remarkMath]}
-  rehypePlugins={[rehypeKatex]}
-  components={{
-    // Prevent div/pre nesting inside <p>
-    p({ children }) {
-      return <div className="mb-2">{children}</div>;
-    },
-
-    code({
-      inline,
-      className,
-      children,
-      ...props
-    }: {
-      inline?: boolean;
-      className?: string;
-      children?: React.ReactNode;
-      [key: string]: any;
-    }) {
-      const match = /language-(\w+)/.exec(className || "");
-      const codeString = String(children).replace(/\n$/, "");
-
-      if (!inline) {
-        return (
-          <div className="my-3 bg-[#0f0f13] border border-gray-700 rounded-xl overflow-hidden relative">
-            <div className="flex justify-between items-center px-3 py-2 bg-[#1a1a1a]/80 border-b border-gray-700 text-xs text-gray-400 font-mono">
-              <span>{match ? match[1] : "text"}</span>
-              <button
-                onClick={() => navigator.clipboard.writeText(codeString)}
-                className="hover:text-blue-400 transition-colors"
-              >
-                Copy
-              </button>
-            </div>
-            <SyntaxHighlighter
-              {...props}
-              style={oneDark}
-              language={match?.[1] || "text"}
-              PreTag="div"
-              customStyle={{
-                margin: 0,
-                borderRadius: 0,
-                background: "transparent",
-                fontSize: "0.85rem",
-                lineHeight: 1.4,
-                padding: "1rem",
-              }}
-            >
-              {codeString}
-            </SyntaxHighlighter>
-          </div>
-        );
-      }
-
-      return (
-        <code
-          className="bg-gray-800/70 px-1.5 py-0.5 rounded text-blue-300 font-mono text-sm"
-          {...props}
-        >
-          {children}
-        </code>
-      );
-    },
-  }}
->
-  {msg.content}
-</ReactMarkdown>
-
+                    remarkPlugins={[remarkGfm, remarkMath]}
+                    rehypePlugins={[rehypeKatex]}
+                    components={{
+                      p({ children }) {
+                        return <div className="mb-2">{children}</div>;
+                      },
+                      code({
+                        inline,
+                        className,
+                        children,
+                        ...props
+                      }: {
+                        inline?: boolean;
+                        className?: string;
+                        children?: React.ReactNode;
+                        [key: string]: any;
+                      }) {
+                        const match = /language-(\w+)/.exec(className || "");
+                        const codeString = String(children).replace(/\n$/, "");
+                        if (!inline) {
+                          return (
+                            <div className="my-3 bg-[#0f0f13] border border-gray-700 rounded-xl overflow-hidden relative">
+                              <div className="flex justify-between items-center px-3 py-2 bg-[#1a1a1a]/80 border-b border-gray-700 text-xs text-gray-400 font-mono">
+                                <span>{match ? match[1] : "text"}</span>
+                                <button
+                                  onClick={() =>
+                                    navigator.clipboard.writeText(codeString)
+                                  }
+                                  className="hover:text-blue-400 transition-colors"
+                                >
+                                  Copy
+                                </button>
+                              </div>
+                              <SyntaxHighlighter
+                                {...props}
+                                style={oneDark}
+                                language={match?.[1] || "text"}
+                                PreTag="div"
+                                customStyle={{
+                                  margin: 0,
+                                  borderRadius: 0,
+                                  background: "transparent",
+                                  fontSize: "0.85rem",
+                                  lineHeight: 1.4,
+                                  padding: "1rem",
+                                }}
+                              >
+                                {codeString}
+                              </SyntaxHighlighter>
+                            </div>
+                          );
+                        }
+                        return (
+                          <code
+                            className="bg-gray-800/70 px-1.5 py-0.5 rounded text-blue-300 font-mono text-sm"
+                            {...props}
+                          >
+                            {children}
+                          </code>
+                        );
+                      },
+                    }}
+                  >
+                    {msg.content}
+                  </ReactMarkdown>
                 ) : (
                   msg.content
                 )}
@@ -351,7 +374,27 @@ export default function ChatPage() {
 
         {/* Input */}
         {activeSession && (
-          <div className="mt-4 px-4 pt-3 pb-4 bg-transparent flex items-end gap-2 rounded-4xl">
+          <div className="mt-4 px-4 pt-3 pb-4 bg-transparent flex items-end gap-3 rounded-4xl">
+            <div className="flex flex-col items-center gap-1 pb-1">
+              <span className="text-[0.65rem] uppercase tracking-wide text-black">
+                Web
+              </span>
+              <button
+                type="button"
+                onClick={() => setWebSearch((prev) => !prev)}
+                className={`relative w-14 h-7 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-900 ${
+                  webSearch ? "bg-blue-600" : "bg-black"
+                }`}
+                aria-pressed={webSearch}
+                aria-label="Toggle web search"
+              >
+                <span
+                  className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform duration-200 ${
+                    webSearch ? "translate-x-7" : ""
+                  }`}
+                />
+              </button>
+            </div>
             <textarea
               ref={textareaRef}
               rows={1}

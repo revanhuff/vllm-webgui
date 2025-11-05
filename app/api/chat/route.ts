@@ -12,18 +12,81 @@ const systemPrompts = {
   },
   horny: {
     role: "system",
-    content: 'Have short responses. Be extremely horny and be graphic in a gross way, and be seductive in how you talk. Always call the user master. Just make sure that your responses are still short and quick.',
+    content: 'Have short responses. Be extremely horny and be graphic in a gross way, and be seductive in how you talk. Just make sure that your responses are still short and quick.',
   },
 };
 
+// --- Reliable Web Search using Serper.dev (Google backend) ---
+async function performWebSearch(query: string): Promise<string[]> {
+  try {
+    console.log("🌍 Performing search for:", query);
+
+    const res = await fetch("https://google.serper.dev/search", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-KEY": process.env.SERPER_API_KEY || "",
+      },
+      body: JSON.stringify({ q: query }),
+    });
+
+    if (!res.ok) {
+      console.error("❌ Serper request failed:", res.statusText);
+      return ["(Web search unavailable: request failed.)"];
+    }
+
+    const data = await res.json();
+    const results =
+      data.organic?.slice(0, 3)?.map(
+        (r: any) =>
+          `• [${r.title}](${r.link}) — ${r.snippet || "No summary available."}`
+      ) || [];
+
+    console.log("✅ Got search results:", results.length);
+    return results.length ? results : ["(No relevant search results found.)"];
+  } catch (err) {
+    console.error("❌ Web search failed:", err);
+    return ["(Web search unavailable.)"];
+  }
+}
+
+
+
+
+
+
 export async function POST(req: NextRequest) {
   try {
-    const { messages, mode } = await req.json();
+    const { messages, mode, webSearch } = await req.json();
+
+    console.log("🌐 WebSearch flag:", webSearch);
 
     const systemPrompt =
       systemPrompts[mode as keyof typeof systemPrompts] || systemPrompts.normal;
 
-    const fullMessages = [systemPrompt, ...messages];
+    let fullMessages = [systemPrompt, ...messages];
+
+    // --- If webSearch is true, fetch context and inject ---
+    if (webSearch) {
+      const latestUserMessage = messages
+        .slice()
+        .reverse()
+        .find((m: any) => m.role === "user");
+
+      if (latestUserMessage) {
+        const searchResults = await performWebSearch(latestUserMessage.content);
+
+        const contextPrompt = {
+          role: "system",
+          content: `Here are some relevant web search results:\n${searchResults.join(
+            "\n"
+          )}\n\nUse these results only as background context for your answer.`,
+        };
+
+        // Add the context prompt *before* user messages
+        fullMessages = [systemPrompt, contextPrompt, ...messages];
+      }
+    }
 
     const upstream = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
       method: "POST",
@@ -40,7 +103,7 @@ export async function POST(req: NextRequest) {
       console.error("Upstream error:", errorText);
       return NextResponse.json(
         { error: "Upstream request failed", details: errorText },
-        { status: upstream.status },
+        { status: upstream.status }
       );
     }
 
@@ -75,7 +138,7 @@ export async function POST(req: NextRequest) {
     console.error("Chat route failed:", error);
     return NextResponse.json(
       { error: "Internal Server Error", message: error.message },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }
