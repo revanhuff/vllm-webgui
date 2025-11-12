@@ -39,19 +39,19 @@ export default function ChatPage() {
   const [mode, setMode] = useState<Mode>("normal");
   const [webSearch, setWebSearch] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [localMessages, setLocalMessages] = useState<Message[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const MAX_TEXTAREA_HEIGHT = 192;
 
-  const adjustTextareaHeight = (element: HTMLTextAreaElement) => {
-    element.style.height = "auto";
-    const newHeight = Math.min(MAX_TEXTAREA_HEIGHT, element.scrollHeight);
-    element.style.height = `${newHeight}px`;
-    element.style.overflowY =
-      element.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
+  const adjustTextareaHeight = (el: HTMLTextAreaElement) => {
+    el.style.height = "auto";
+    const newHeight = Math.min(MAX_TEXTAREA_HEIGHT, el.scrollHeight);
+    el.style.height = `${newHeight}px`;
+    el.style.overflowY =
+      el.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
   };
 
   useEffect(() => {
@@ -90,16 +90,10 @@ export default function ChatPage() {
 
     if (activeSession.title === "New Chat") updateTitle(activeSession.id, input);
 
-    let withAssistant: Message[] = [];
-    if (webSearch) {
-      withAssistant = [
-        ...baseMessages,
-        { role: "assistant", content: "🔎 Searching the web..." },
-      ];
-    } else {
-      withAssistant = [...baseMessages, { role: "assistant", content: "" }];
-    }
-    setLocalMessages(withAssistant);
+    const assistantPlaceholder: Message = webSearch
+      ? { role: "assistant", content: "🔎 Searching the web..." }
+      : { role: "assistant", content: "" };
+    setLocalMessages([...baseMessages, assistantPlaceholder]);
 
     try {
       const response = await fetch("/api/chat", {
@@ -117,9 +111,6 @@ export default function ChatPage() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let reply = "";
-
-      const CHUNK_DELAY = 8;
-      const BATCH_SIZE = 2;
 
       const pushUpdate = (text: string) => {
         setLocalMessages([
@@ -139,10 +130,12 @@ export default function ChatPage() {
       while (true) {
         const { done, value } = await reader.read();
         if (done || stopped) break;
+
         const chunk = decoder.decode(value);
         const lines = chunk
           .split("\n")
           .filter((l) => l.trim().startsWith("data: "));
+
         for (const line of lines) {
           const json = line.replace(/^data:\s*/, "");
           if (json === "[DONE]") break;
@@ -150,13 +143,12 @@ export default function ChatPage() {
             const parsed = JSON.parse(json);
             const token = parsed.choices?.[0]?.delta?.content || "";
             if (token) {
-              for (let i = 0; i < token.length; i += BATCH_SIZE) {
-                reply += token.slice(i, i + BATCH_SIZE);
-                pushUpdate(reply);
-                await new Promise((r) => setTimeout(r, CHUNK_DELAY));
-              }
+              reply += token;
+              pushUpdate(reply);
             }
-          } catch {}
+          } catch {
+            // ignore malformed JSON fragments
+          }
         }
       }
 
@@ -330,8 +322,8 @@ export default function ChatPage() {
                         const codeString = String(children).replace(/\n$/, "");
                         if (!inline) {
                           return (
-                            <div className="my-3 bg-[#0f0f13] border border-gray-700 rounded-xl overflow-hidden relative">
-                              <div className="flex justify-between items-center px-3 py-2 bg-[#1a1a1a]/80 border-b border-gray-700 text-xs text-gray-400 font-mono">
+                            <div className="my-3 bg-[#1e1f2b] border border-gray-700 rounded-xl overflow-hidden relative">
+                              <div className="flex justify-between items-center px-3 py-2 bg-[#252736] border-b border-gray-700 text-xs text-gray-400 font-mono">
                                 <span>{match ? match[1] : "text"}</span>
                                 <button
                                   onClick={() =>
@@ -344,8 +336,8 @@ export default function ChatPage() {
                               </div>
                               <SyntaxHighlighter
                                 {...props}
-                                style={oneDark}
                                 language={match?.[1] || "text"}
+                                style={oneDark}
                                 PreTag="div"
                                 customStyle={{
                                   margin: 0,
@@ -383,9 +375,10 @@ export default function ChatPage() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Input */}
+        {/* Input Section */}
         {activeSession && (
           <div className="mt-4 px-4 pt-3 pb-4 bg-transparent flex items-end gap-3 rounded-4xl">
+            {/* Web Toggle */}
             <div className="flex flex-col items-center gap-1 pb-1">
               <span className="text-[0.65rem] uppercase tracking-wide text-black">
                 Web
@@ -396,8 +389,6 @@ export default function ChatPage() {
                 className={`relative w-14 h-7 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-900 ${
                   webSearch ? "bg-blue-600" : "bg-black"
                 }`}
-                aria-pressed={webSearch}
-                aria-label="Toggle web search"
               >
                 <span
                   className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform duration-200 ${
@@ -407,6 +398,7 @@ export default function ChatPage() {
               </button>
             </div>
 
+            {/* Text Area */}
             <textarea
               ref={textareaRef}
               rows={1}
@@ -429,7 +421,7 @@ export default function ChatPage() {
               }}
             />
 
-            {/* ✅ Send / Stop button */}
+            {/* Send / Stop Button */}
             {loading ? (
               <button
                 onClick={handleStop}
