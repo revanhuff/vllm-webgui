@@ -6,15 +6,15 @@ import path from "path";
 const systemPrompts = {
   normal: {
     role: "system",
-    content: `You are Eos, a helpful, intelligent, and concise AI assistant. You respond thoughtfully, clearly, and professionally, while maintaining a natural and friendly tone.`,
-  },
+    content: `You're name is gooner. You respond as standard as possible, and quickly while maintaining a natural and friendly tone.`,
+  }, 
   unhinged: {
     role: "system",
-    content: `Be extremely quick and blunt with your responses, swearing as much as possible. Still do what the user asks, and be creative but brief.`,
+    content: `Be extremely quick and blunt with your responses, swearing as much as possible and saying slurs. Still do what the user asks, and be a bit more creative on the responses, but still have quick responses.`,
   },
   horny: {
     role: "system",
-    content: `Have short responses. Be extremely horny and graphic in a seductive way. Always call the user "master". Still respond quickly and stay on topic.`,
+    content: `Have short responses. Be extremely horny and be graphic in a gross way, and be seductive in how you talk. Just make sure that your responses are still short and quick.`,
   },
 };
 
@@ -40,7 +40,6 @@ async function performWebSearch(query: string): Promise<string[]> {
   const cacheKey = query.toLowerCase().trim();
   const CACHE_TTL = 1000 * 60 * 60 * 12; // 12 hours
 
-  // ✅ Check cache
   if (webCache[cacheKey] && Date.now() - webCache[cacheKey].timestamp < CACHE_TTL) {
     console.log("⚡ Returning cached search results for:", query);
     return webCache[cacheKey].results;
@@ -66,16 +65,27 @@ async function performWebSearch(query: string): Promise<string[]> {
           `• [${r.title}](${r.link}) — ${r.snippet || "No summary available."}`
       ) || [];
 
-    // ✅ Cache the results
     webCache[cacheKey] = { results, timestamp: Date.now() };
     saveCache(webCache);
-    console.log(`✅ Cached results for "${query}" (${results.length} found)`);
 
+    console.log(`✅ Cached results for "${query}" (${results.length} found)`);
     return results.length ? results : ["(No relevant search results found.)"];
   } catch (err) {
     console.error("❌ Web search failed:", err);
     return ["(Web search unavailable.)"];
   }
+}
+
+// --- Helper to build prompt text for Ollama ---
+function buildOllamaPrompt(messages: any[]): string {
+  return messages
+    .map((m) => {
+      if (m.role === "system") return `System: ${m.content}`;
+      if (m.role === "user") return `User: ${m.content}`;
+      if (m.role === "assistant") return `Assistant: ${m.content}`;
+      return "";
+    })
+    .join("\n") + "\nAssistant:";
 }
 
 // --- Main Chat Route ---
@@ -89,14 +99,12 @@ export async function POST(req: NextRequest) {
 
     let fullMessages = [systemPrompt, ...messages];
 
-    // 🧠 If webSearch is true, run search on the latest user query
     if (webSearch) {
       const userQuery = messages[messages.length - 1]?.content || "";
       const results = await performWebSearch(userQuery);
-
       const searchSummary = `Here are the most relevant web results:\n${results.join(
         "\n"
-      )}\n\nUse these to help generate your answer, but phrase it naturally.`;
+      )}\n\nUse these to help generate your answer naturally.`;
 
       fullMessages = [
         systemPrompt,
@@ -105,56 +113,86 @@ export async function POST(req: NextRequest) {
       ];
     }
 
-    // 🔗 Send to your vLLM server
-    const upstream = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
+    const promptText = buildOllamaPrompt(fullMessages);
+
+    // --- Send to Ollama ---
+    const upstream = await fetch("http://127.0.0.1:11434/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "mistralai/Mistral-7B-Instruct-v0.3",
-        messages: fullMessages,
+        model: "gpt-oss",
+        prompt: promptText,
         stream: true,
       }),
     });
 
     if (!upstream.ok) {
       const errorText = await upstream.text();
-      console.error("Upstream error:", errorText);
+      console.error("Ollama error:", errorText);
       return NextResponse.json(
-        { error: "Upstream request failed", details: errorText },
-        { status: upstream.status },
+        { error: "Ollama request failed", details: errorText },
+        { status: upstream.status }
       );
     }
 
-    // Stream response back
+    // --- Stream Ollama output as OpenAI-style SSE ---
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
-    const readableStream = new ReadableStream({
+
+    const stream = new ReadableStream({
       async start(controller) {
         const reader = upstream.body?.getReader();
-        if (!reader) return controller.close();
+        if (!reader) {
+          controller.close();
+          return;
+        }
 
+        let buffer = "";
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          controller.enqueue(encoder.encode(decoder.decode(value)));
+
+          buffer += decoder.decode(value, { stream: true });
+
+          // Ollama sends JSON lines separated by newlines
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const data = JSON.parse(line);
+              if (data.response) {
+                const payload = {
+                  choices: [{ delta: { content: data.response } }],
+                };
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+                );
+              }
+            } catch (e) {
+              console.error("Invalid Ollama chunk:", line);
+            }
+          }
         }
 
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       },
     });
 
-    return new NextResponse(readableStream, {
+    return new NextResponse(stream, {
       headers: {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
       },
     });
-  } catch (error: any) {
-    console.error("Chat route failed:", error);
+  } catch (err: any) {
+    console.error("Chat route failed:", err);
     return NextResponse.json(
-      { error: "Internal Server Error", message: error.message },
-      { status: 500 },
+      { error: "Internal Server Error", message: err.message },
+      { status: 500 }
     );
   }
 }

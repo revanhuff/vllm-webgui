@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import FBMBackground from "../components/FBMBackground";
 import { useChatStorage } from "../hooks/useChatStorage";
 import { PanelLeftClose, PanelLeftOpen, ArrowUp, Square } from "lucide-react";
@@ -243,6 +244,12 @@ export default function ChatPage() {
             <h1 className="text-2xl font-bold text-blue-400 truncate max-w-[60vw] sm:max-w-[40vw] md:max-w-none">
               Gooner.AI
             </h1>
+            <Link
+              href="/chat2"
+              className="bg-blue-600/80 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1 rounded-lg border border-blue-400 transition-colors"
+            >
+              Dev Mode
+            </Link>
           </div>
 
           {/* Mode Dropdown */}
@@ -322,8 +329,8 @@ export default function ChatPage() {
                         const codeString = String(children).replace(/\n$/, "");
                         if (!inline) {
                           return (
-                            <div className="my-3 bg-[#1e1f2b] border border-gray-700 rounded-xl overflow-hidden relative">
-                              <div className="flex justify-between items-center px-3 py-2 bg-[#252736] border-b border-gray-700 text-xs text-gray-400 font-mono">
+                            <div className="my-3 bg-[#282c34] border border-[#2f3442] rounded-xl overflow-hidden relative">
+                              <div className="flex justify-between items-center px-3 py-2 bg-[#212435] border-b border-[#2f3442] text-xs text-gray-400 font-mono">
                                 <span>{match ? match[1] : "text"}</span>
                                 <button
                                   onClick={() =>
@@ -343,6 +350,7 @@ export default function ChatPage() {
                                   margin: 0,
                                   borderRadius: 0,
                                   background: "transparent",
+                                  backgroundColor: "transparent",
                                   fontSize: "0.85rem",
                                   lineHeight: 1.4,
                                   padding: "1rem",
